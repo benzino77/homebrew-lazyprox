@@ -1,30 +1,29 @@
 #!/usr/bin/env bash
 #
-# Update Formula/lazyprox.rb to the latest (or specified) LazyProx release.
+# Update Formula/lazyprox.rb to the latest (or specified) LazyProx release on PyPI.
 #
 # What it does:
-#   1. Finds the latest release tag of benzino77/lazyprox (or uses --tag).
+#   1. Finds the latest version of lazyprox on PyPI (or uses --version).
 #   2. Updates the formula's url and sha256 and clears any revision.
 #   3. Regenerates the Python resource stanzas with brew update-python-resources.
 #   4. Runs brew style on the result.
 #
 # Usage:
-#   ./scripts/update-formula.sh [--tag vX.Y.Z] [--skip-resources] [--skip-checks]
+#   ./scripts/update-formula.sh [--version X.Y.Z] [--skip-resources] [--skip-checks]
 #
-# Requires Homebrew and works directly on this checkout; the tap does not need
-# to be tapped. Run `brew style ./Formula/lazyprox.rb` and
-# `brew update-python-resources ./Formula/lazyprox.rb` by hand if you prefer.
+# Requires Homebrew and python3 (used to parse PyPI's JSON API). Works directly
+# on this checkout; the tap does not need to be tapped.
 
 set -euo pipefail
 
-UPSTREAM_REPO="benzino77/lazyprox"
+PYPI_NAME="lazyprox"
 FORMULA_NAME="lazyprox"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(dirname "$script_dir")"
 formula_file="${repo_root}/Formula/${FORMULA_NAME}.rb"
 
-tag=""
+version=""
 skip_resources=0
 skip_checks=0
 
@@ -43,13 +42,14 @@ info() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --tag)
-      [[ $# -ge 2 ]] || die "--tag requires a value"
-      tag="$2"
+    --version|--tag)
+      [[ $# -ge 2 ]] || die "$1 requires a value"
+      version="$2"
       shift 2
       ;;
-    --tag=*)
-      tag="${1#--tag=}"
+    --version=*|--tag=*)
+      version="${1#--version=}"
+      version="${version#--tag=}"
       shift
       ;;
     --skip-resources)
@@ -71,6 +71,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -f "$formula_file" ]] || die "formula not found at $formula_file"
+command -v python3 >/dev/null 2>&1 || die "python3 is required to parse the PyPI JSON API"
 
 if ! command -v brew >/dev/null 2>&1; then
   if [[ $skip_resources -eq 0 || $skip_checks -eq 0 ]]; then
@@ -79,37 +80,56 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------------
-# 1. Determine the target tag
+# 1. Determine the target version
 # ---------------------------------------------------------------------------
-if [[ -z "$tag" ]]; then
-  info "Looking up the latest release of ${UPSTREAM_REPO}"
-  tag="$(curl -fsSL "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" |
-    grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d'"' -f4)"
+version="${version#v}"
+if [[ -z "$version" ]]; then
+  info "Looking up the latest version of ${PYPI_NAME} on PyPI"
+  version="$(curl -fsSL "https://pypi.org/pypi/${PYPI_NAME}/json" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"
 fi
-[[ -n "$tag" ]] || die "could not determine a release tag"
-[[ "$tag" == v* ]] || tag="v${tag}"
+[[ -n "$version" ]] || die "could not determine a version"
 
-version="${tag#v}"
-tarball_url="https://github.com/${UPSTREAM_REPO}/archive/refs/tags/${tag}.tar.gz"
-
-info "Target release: ${tag} (version ${version})"
+info "Target release: ${PYPI_NAME} ${version}"
 
 # ---------------------------------------------------------------------------
-# 2. Download the release tarball and compute its checksum
+# 2. Ask PyPI for the sdist URL and its checksum
 # ---------------------------------------------------------------------------
+{
+  read -r sdist_url
+  read -r sha
+  read -r _version
+} <<< "$(curl -fsSL "https://pypi.org/pypi/${PYPI_NAME}/${version}/json" |
+  python3 -c '
+import json, sys
+
+data = json.load(sys.stdin)
+sdists = [u for u in data["urls"] if u["packagetype"] == "sdist"]
+if len(sdists) != 1:
+    sys.exit("expected exactly one sdist for %s, found %d" % (data["info"]["version"], len(sdists)))
+sdist = sdists[0]
+print(sdist["url"])
+print(sdist["digests"]["sha256"])
+print(data["info"]["version"])
+')"
+
+[[ -n "${sdist_url:-}" && -n "${sha:-}" ]] || die "could not find an sdist for ${PYPI_NAME} ${version}"
+
+# Download the sdist and verify the checksum PyPI reports for it.
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lazyprox-bump.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-info "Downloading ${tarball_url}"
-curl -fsSL -o "$tmp_dir/lazyprox.tar.gz" "$tarball_url"
+info "Downloading ${sdist_url}"
+curl -fsSL -o "$tmp_dir/lazyprox.tar.gz" "$sdist_url"
 
 if command -v sha256sum >/dev/null 2>&1; then
-  sha="$(sha256sum "$tmp_dir/lazyprox.tar.gz" | awk '{print $1}')"
+  computed="$(sha256sum "$tmp_dir/lazyprox.tar.gz" | awk '{print $1}')"
 elif command -v shasum >/dev/null 2>&1; then
-  sha="$(shasum -a 256 "$tmp_dir/lazyprox.tar.gz" | awk '{print $1}')"
+  computed="$(shasum -a 256 "$tmp_dir/lazyprox.tar.gz" | awk '{print $1}')"
 else
-  die "need sha256sum or shasum to compute the tarball checksum"
+  die "need sha256sum or shasum to verify the download"
 fi
+[[ "$computed" == "$sha" ]] || die "checksum mismatch: PyPI reports ${sha}, download is ${computed}"
 info "sha256: ${sha}"
 
 # ---------------------------------------------------------------------------
@@ -117,21 +137,24 @@ info "sha256: ${sha}"
 # ---------------------------------------------------------------------------
 info "Updating $(basename "$formula_file")"
 sed -E \
-  -e "s|^  url \"https://github.com/${UPSTREAM_REPO}/archive/refs/tags/[^\"]*\"$|  url \"${tarball_url}\"|" \
+  -e "s|^  url \"[^\"]*\"$|  url \"${sdist_url}\"|" \
   -e "s|^  sha256 \"[0-9a-f]*\"$|  sha256 \"${sha}\"|" \
   -e "/^  revision [0-9]+$/d" \
   "$formula_file" > "$tmp_dir/formula.rb"
 mv "$tmp_dir/formula.rb" "$formula_file"
 
-grep -q "archive/refs/tags/${tag}.tar.gz" "$formula_file" || die "failed to update url in formula"
-grep -q "\"${sha}\"" "$formula_file" || die "failed to update sha256 in formula"
+grep -qF "url \"${sdist_url}\"" "$formula_file" || die "failed to update url in formula"
+grep -qF "sha256 \"${sha}\"" "$formula_file" || die "failed to update sha256 in formula"
 
 # ---------------------------------------------------------------------------
 # 4. Regenerate resources and check style with Homebrew
 # ---------------------------------------------------------------------------
 if [[ $skip_resources -eq 0 ]]; then
   info "Regenerating Python resources with brew update-python-resources"
-  HOMEBREW_DEVELOPER=1 brew update-python-resources "$formula_file"
+  # The main package itself may be newer than Homebrew's release cooldown
+  # (e.g. right after a release); update it by URL while dependencies still
+  # respect the cooldown.
+  HOMEBREW_DEVELOPER=1 brew update-python-resources --ignore-main-package-cooldown "$formula_file"
 
   if [[ $skip_checks -eq 0 ]]; then
     info "Running brew style"

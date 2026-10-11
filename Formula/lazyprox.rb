@@ -3,14 +3,14 @@ class Lazyprox < Formula
 
   desc "TUI manager for Proxmox"
   homepage "https://github.com/benzino77/lazyprox"
-  url "https://github.com/benzino77/lazyprox/archive/refs/tags/v0.9.0.tar.gz"
-  sha256 "8857480a353a2ae666fe5ff2ecf6a78190a21da92d594adc306968e293c1c5cf"
+  url "https://files.pythonhosted.org/packages/bd/87/5b9bf0572ea8914baa92a40976ce6c1a929d25691c0c5db495ffa2a59c27/lazyprox-0.9.1.tar.gz"
+  sha256 "320a913a4f3ba259e33249c19db04cf9ffd5cc58accbd5406cc12bb83bd1498a"
   license "MIT"
   head "https://github.com/benzino77/lazyprox.git", branch: "master"
 
   livecheck do
     url :stable
-    strategy :github_latest
+    strategy :pypi
   end
 
   depends_on "rust" => :build # for uv_build, the project's PEP 517 build backend
@@ -20,7 +20,7 @@ class Lazyprox < Formula
   depends_on "pydantic" => :no_linkage
   depends_on "python@3.15"
 
-  pypi_packages package_name: "lazyprox", exclude_packages: "pydantic"
+  pypi_packages exclude_packages: "pydantic"
 
   resource "certifi" do
     url "https://files.pythonhosted.org/packages/a3/c2/24167ea9858356b47a87a50d39908bfdb72ceeefe0041586e704e5376b3a/certifi-2026.7.22.tar.gz"

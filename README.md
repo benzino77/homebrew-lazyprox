@@ -60,7 +60,7 @@ A [Nerd Font](https://www.nerdfonts.com/) family font is recommended for the bes
 ```text
 Formula/lazyprox.rb                  The LazyProx formula
 scripts/update-formula.sh            Manual "bump everything" helper
-.github/workflows/autobump.yml       Daily check for new upstream releases -> PR
+.github/workflows/autobump.yml       Daily PyPI check for new releases -> PR
 .github/workflows/tests.yml          brew test-bot on pushes and pull requests
 .github/workflows/publish.yml        Manual brew pr-pull to publish bottles
 .github/dependabot.yml               Keeps the GitHub Actions versions updated
@@ -70,17 +70,18 @@ scripts/update-formula.sh            Manual "bump everything" helper
 
 ### Automatic version updates (the normal case)
 
-The `brew bump` workflow (`.github/workflows/autobump.yml`) runs every day. When
-`benzino77/lazyprox` publishes a new GitHub release, it opens a pull request that bumps the
-`url` and `sha256` in `Formula/lazyprox.rb`. Every pull request is validated by
+LazyProx is published on [PyPI](https://pypi.org/project/lazyprox/), and the formula's
+`livecheck` tracks it. The `brew bump` workflow (`.github/workflows/autobump.yml`) runs every
+day; when a new version appears on PyPI, it opens a pull request that bumps the `url` and
+`sha256` in `Formula/lazyprox.rb`. Every pull request is validated by
 `.github/workflows/tests.yml`, which builds and tests the formula with `brew test-bot` on
 macOS and Linux.
 
 To release a new version, simply **review and merge the autobump pull request**.
 Users then get it with `brew update && brew upgrade lazyprox`.
 
-If upstream ever switches away from GitHub releases/tags, revisit the `livecheck` block in
-the formula — `brew bump` and `brew livecheck` both rely on it to find new versions.
+`brew bump` and `brew livecheck` both rely on the `livecheck` block in the formula; revisit
+it if the upstream package ever moves off PyPI.
 
 ### Manual update (needed when LazyProx changes its dependencies)
 
@@ -92,16 +93,20 @@ versions), run:
 ./scripts/update-formula.sh
 ```
 
-The script finds the latest release, updates `url`/`sha256`, regenerates all resource
-stanzas with `brew update-python-resources`, and runs `brew style`. Use
-`--tag vX.Y.Z` to target a specific release; see `./scripts/update-formula.sh --help`.
+The script finds the latest version on PyPI, updates `url`/`sha256`, regenerates all
+resource stanzas with `brew update-python-resources`, and runs `brew style`. Use
+`--version X.Y.Z` to target a specific release; see `./scripts/update-formula.sh --help`.
 
 The same steps by hand, directly on this checkout (no tapping needed):
 
 ```sh
-brew update-python-resources ./Formula/lazyprox.rb
+brew update-python-resources --ignore-main-package-cooldown ./Formula/lazyprox.rb
 brew style ./Formula/lazyprox.rb
 ```
+
+`--ignore-main-package-cooldown` is the one third-party-tap-only option we rely on: it lets
+resource regeneration pick up a LazyProx version published less than a day ago, while its
+dependencies still respect Homebrew's release cooldown.
 
 Full audit, build and test run in CI on every push and pull request. To reproduce that
 locally with a tapped checkout:
@@ -118,20 +123,23 @@ brew test benzino77/lazyprox/lazyprox
 
 ### Checklist for a new LazyProx release
 
-1. Merge the autobump PR (or run `./scripts/update-formula.sh`).
-2. If `pyproject.toml` in the new release lists different dependencies, regenerate the
+1. Publish the release to PyPI (upstream CI does this as part of releasing).
+2. Merge the autobump PR (or run `./scripts/update-formula.sh` to bump and refresh
+   everything at once).
+3. If `pyproject.toml` in the new release lists different dependencies, regenerate the
    resources with `brew update-python-resources` and commit the difference.
-3. If a newly added dependency needs native build tooling (Rust, a C library, etc.),
+4. If a newly added dependency needs native build tooling (Rust, a C library, etc.),
    check how homebrew-core handles it and add the corresponding build dependencies.
-4. If homebrew-core moves to a newer Python, update `depends_on "python@3.x"` to match
+5. If homebrew-core moves to a newer Python, update `depends_on "python@3.x"` to match
    (LazyProx requires Python >= 3.13).
-5. Push and let `brew test-bot` run; optionally publish bottles with the `brew pr-pull`
+6. Push and let `brew test-bot` run; optionally publish bottles with the `brew pr-pull`
    workflow.
 
 ### How the formula is built
 
-- LazyProx is not published on PyPI, so the formula installs the GitHub release tarball
-  (`https://github.com/benzino77/lazyprox/archive/refs/tags/vX.Y.Z.tar.gz`).
+- The formula installs the LazyProx sdist from PyPI (`files.pythonhosted.org`), pinned by
+  `url`/`sha256`. `livecheck` uses the `:pypi` strategy, so `brew bump` and
+  `brew livecheck` track releases published to PyPI.
 - The formula uses Homebrew's standard Python virtualenv layout
   (`virtualenv_install_with_resources`); every runtime dependency is pinned as a `resource`
   with its checksum. Run `brew update-python-resources` to refresh them.

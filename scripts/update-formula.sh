@@ -20,7 +20,7 @@ PYPI_NAME="lazyprox"
 FORMULA_NAME="lazyprox"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(dirname "$script_dir")"
+repo_root="$(dirname "${script_dir}")"
 formula_file="${repo_root}/Formula/${FORMULA_NAME}.rb"
 
 version=""
@@ -40,14 +40,15 @@ info() {
   echo "==> $*"
 }
 
-while [[ $# -gt 0 ]]; do
+while [[ $# -gt 0 ]]
+do
   case "$1" in
-    --version|--tag)
+    --version | --tag)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       version="$2"
       shift 2
       ;;
-    --version=*|--tag=*)
+    --version=* | --tag=*)
       version="${1#--version=}"
       version="${version#--tag=}"
       shift
@@ -60,7 +61,7 @@ while [[ $# -gt 0 ]]; do
       skip_checks=1
       shift
       ;;
-    -h|--help)
+    -h | --help)
       usage
       exit 0
       ;;
@@ -70,11 +71,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -f "$formula_file" ]] || die "formula not found at $formula_file"
+[[ -f "${formula_file}" ]] || die "formula not found at ${formula_file}"
 command -v python3 >/dev/null 2>&1 || die "python3 is required to parse the PyPI JSON API"
 
-if ! command -v brew >/dev/null 2>&1; then
-  if [[ $skip_resources -eq 0 || $skip_checks -eq 0 ]]; then
+if ! command -v brew >/dev/null 2>&1
+then
+  if [[ ${skip_resources} -eq 0 || ${skip_checks} -eq 0 ]]
+  then
     die "Homebrew is required to regenerate resources and run checks; install it or pass --skip-resources --skip-checks"
   fi
 fi
@@ -83,91 +86,98 @@ fi
 # 1. Determine the target version
 # ---------------------------------------------------------------------------
 version="${version#v}"
-if [[ -z "$version" ]]; then
+if [[ -z "${version}" ]]
+then
   info "Looking up the latest version of ${PYPI_NAME} on PyPI"
   version="$(curl -fsSL "https://pypi.org/pypi/${PYPI_NAME}/json" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"
 fi
-[[ -n "$version" ]] || die "could not determine a version"
+[[ -n "${version}" ]] || die "could not determine a version"
 
 info "Target release: ${PYPI_NAME} ${version}"
 
 # ---------------------------------------------------------------------------
 # 2. Ask PyPI for the sdist URL and its checksum
 # ---------------------------------------------------------------------------
-{
-  read -r sdist_url
-  read -r sha
-  read -r _version
-} <<< "$(curl -fsSL "https://pypi.org/pypi/${PYPI_NAME}/${version}/json" |
+sdist_metadata="$(curl -fsSL "https://pypi.org/pypi/${PYPI_NAME}/${version}/json" |
   python3 -c '
 import json, sys
 
 data = json.load(sys.stdin)
 sdists = [u for u in data["urls"] if u["packagetype"] == "sdist"]
-if len(sdists) != 1:
-    sys.exit("expected exactly one sdist for %s, found %d" % (data["info"]["version"], len(sdists)))
+len(sdists) == 1 or sys.exit("expected exactly one sdist for %s, found %d" % (data["info"]["version"], len(sdists)))
 sdist = sdists[0]
 print(sdist["url"])
 print(sdist["digests"]["sha256"])
 print(data["info"]["version"])
 ')"
 
+{
+  read -r sdist_url
+  read -r sha
+  read -r _version
+} <<<"${sdist_metadata}"
+
 [[ -n "${sdist_url:-}" && -n "${sha:-}" ]] || die "could not find an sdist for ${PYPI_NAME} ${version}"
 
 # Download the sdist and verify the checksum PyPI reports for it.
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lazyprox-bump.XXXXXX")"
-trap 'rm -rf "$tmp_dir"' EXIT
+trap 'rm -rf "${tmp_dir}"' EXIT
 
 info "Downloading ${sdist_url}"
-curl -fsSL -o "$tmp_dir/lazyprox.tar.gz" "$sdist_url"
+curl -fsSL -o "${tmp_dir}/lazyprox.tar.gz" "${sdist_url}"
 
-if command -v sha256sum >/dev/null 2>&1; then
-  computed="$(sha256sum "$tmp_dir/lazyprox.tar.gz" | awk '{print $1}')"
-elif command -v shasum >/dev/null 2>&1; then
-  computed="$(shasum -a 256 "$tmp_dir/lazyprox.tar.gz" | awk '{print $1}')"
+if command -v sha256sum >/dev/null 2>&1
+then
+  computed="$(sha256sum "${tmp_dir}/lazyprox.tar.gz" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1
+then
+  computed="$(shasum -a 256 "${tmp_dir}/lazyprox.tar.gz" | awk '{print $1}')"
 else
   die "need sha256sum or shasum to verify the download"
 fi
-[[ "$computed" == "$sha" ]] || die "checksum mismatch: PyPI reports ${sha}, download is ${computed}"
+[[ "${computed}" == "${sha}" ]] || die "checksum mismatch: PyPI reports ${sha}, download is ${computed}"
 info "sha256: ${sha}"
 
 # ---------------------------------------------------------------------------
 # 3. Rewrite url/sha256 (and drop a stale revision) in the formula
 # ---------------------------------------------------------------------------
-info "Updating $(basename "$formula_file")"
+info "Updating $(basename "${formula_file}")"
 sed -E \
   -e "s|^  url \"[^\"]*\"$|  url \"${sdist_url}\"|" \
   -e "s|^  sha256 \"[0-9a-f]*\"$|  sha256 \"${sha}\"|" \
   -e "/^  revision [0-9]+$/d" \
-  "$formula_file" > "$tmp_dir/formula.rb"
-mv "$tmp_dir/formula.rb" "$formula_file"
+  "${formula_file}" >"${tmp_dir}/formula.rb"
+mv "${tmp_dir}/formula.rb" "${formula_file}"
 
-grep -qF "url \"${sdist_url}\"" "$formula_file" || die "failed to update url in formula"
-grep -qF "sha256 \"${sha}\"" "$formula_file" || die "failed to update sha256 in formula"
+grep -qF "url \"${sdist_url}\"" "${formula_file}" || die "failed to update url in formula"
+grep -qF "sha256 \"${sha}\"" "${formula_file}" || die "failed to update sha256 in formula"
 
 # ---------------------------------------------------------------------------
 # 4. Regenerate resources and check style with Homebrew
 # ---------------------------------------------------------------------------
-if [[ $skip_resources -eq 0 ]]; then
+if [[ ${skip_resources} -eq 0 ]]
+then
   info "Regenerating Python resources with brew update-python-resources"
   # The main package itself may be newer than Homebrew's release cooldown
   # (e.g. right after a release); update it by URL while dependencies still
   # respect the cooldown.
-  HOMEBREW_DEVELOPER=1 brew update-python-resources --ignore-main-package-cooldown "$formula_file"
+  HOMEBREW_DEVELOPER=1 brew update-python-resources --ignore-main-package-cooldown "${formula_file}"
 
-  if [[ $skip_checks -eq 0 ]]; then
+  if [[ ${skip_checks} -eq 0 ]]
+  then
     info "Running brew style"
-    HOMEBREW_DEVELOPER=1 brew style "$formula_file"
+    HOMEBREW_DEVELOPER=1 brew style "${formula_file}"
   fi
 fi
 
 # ---------------------------------------------------------------------------
 # 5. Show the result and next steps
 # ---------------------------------------------------------------------------
-if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if git -C "${repo_root}" rev-parse --is-inside-work-tree >/dev/null 2>&1
+then
   echo
-  git -C "$repo_root" --no-pager diff -- "Formula/${FORMULA_NAME}.rb" || true
+  git -C "${repo_root}" --no-pager diff -- "Formula/${FORMULA_NAME}.rb" || true
 fi
 
 cat <<EOF

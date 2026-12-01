@@ -13,6 +13,12 @@ class Lazyprox < Formula
     strategy :pypi
   end
 
+  bottle do
+    root_url "https://github.com/benzino77/homebrew-lazyprox/releases/download/lazyprox-0.9.2"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:  "1def1c25e2864966175468f2ea24a79832b7ae7dcfe5f0c77ebd45833379a8fe"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "3d20494d35793c967bc8488a4e8dcbd5be40e2b4f16a7bc8b6bde2aa365ad58d"
+  end
+
   depends_on "rust" => :build # for uv_build, the project's PEP 517 build backend
 
   # pydantic ships native (Rust) extensions; reuse the homebrew-core formula
